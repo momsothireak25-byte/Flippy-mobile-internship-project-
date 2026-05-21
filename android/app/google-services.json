@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "455201877303",
+    "project_id": "flippy-b7a9e",
+    "storage_bucket": "flippy-b7a9e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:455201877303:android:7856425363b43bda98beb2",
+        "android_client_info": {
+          "package_name": "com.example.flippy"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "455201877303-pa9850t53qtg33dibq5modov1ak1q8fd.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.flippy",
+            "certificate_hash": "69382b34ff4b1099a85a312d9ea720337930308c"
+          }
+        },
+        {
+          "client_id": "455201877303-8gsi2jnqbm67fmv67rkpgogqej9p38ca.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBkPr-tjsWHuA5ZB1DnEG5hSxk_d1l152Q"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "455201877303-8gsi2jnqbm67fmv67rkpgogqej9p38ca.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
