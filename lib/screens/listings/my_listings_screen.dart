@@ -1,7 +1,11 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+import '../../models/listing_model.dart';
 import '../../widgets/flippy_bottom_nav.dart';
+import 'edit_listing_screen.dart';
+import 'product_detail_screen.dart';
 
 class MyListingsScreen extends StatefulWidget {
   const MyListingsScreen({super.key});
@@ -117,7 +121,40 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
   }
 
   void _onEdit(_MyListing listing) {
-    debugPrint('Edit: ${listing.title}');
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => EditListingScreen(
+          listing: _toListingModel(listing),
+        ),
+      ),
+    );
+  }
+
+  ListingModel _toListingModel(_MyListing l) {
+    return ListingModel(
+      id: l.id,
+      title: l.title,
+      description: 'No description provided yet.',
+      price: l.price,
+      category: 'Item',
+      listingType: l.listingType,
+      locationTag: l.locationTag,
+      imageUrl: l.imageUrl,
+      sellerId: FirebaseAuth.instance.currentUser?.uid ?? '',
+      createdAt: DateTime.now(),
+    );
+  }
+
+  void _openListing(_MyListing listing) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ProductDetailScreen(
+          listing: _toListingModel(listing),
+        ),
+      ),
+    );
   }
 
   Future<void> _onDelete(_MyListing listing) async {
@@ -219,8 +256,7 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
                         final _MyListing listing = filtered[index];
                         return _ListingRow(
                           listing: listing,
-                          onTap: () =>
-                              debugPrint('Opening listing: ${listing.title}'),
+                          onTap: () => _openListing(listing),
                           onEdit: () => _onEdit(listing),
                           onDelete: () => _onDelete(listing),
                         );

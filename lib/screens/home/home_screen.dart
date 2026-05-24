@@ -5,6 +5,7 @@ import '../../models/listing_model.dart';
 import '../../services/auth_service.dart';
 import '../../widgets/flippy_bottom_nav.dart';
 import '../auth/login_screen.dart';
+import '../listings/product_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -21,6 +22,7 @@ class _HomeScreenState extends State<HomeScreen> {
   static const Color _darkText = Color(0xFF1B2B22);
 
   static const List<String> _categories = <String>[
+    'All',
     'Electronics',
     'Furniture',
     'Vintage',
@@ -105,21 +107,327 @@ class _HomeScreenState extends State<HomeScreen> {
     ),
   ];
 
-  String _selectedCategory = 'Electronics';
+  String _selectedCategory = 'All';
+
+  final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _minPriceController = TextEditingController();
+  final TextEditingController _maxPriceController = TextEditingController();
+
+  String _searchQuery = '';
+  String _listingTypeFilter = 'all';
+  double? _minPrice;
+  double? _maxPrice;
+  String _sortBy = 'newest';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _minPriceController.dispose();
+    _maxPriceController.dispose();
+    super.dispose();
+  }
 
   List<ListingModel> get _filteredListings {
-    if (_selectedCategory == 'Free Items') {
-      return _listings.where((l) => l.listingType == 'free').toList();
+    Iterable<ListingModel> result = _listings;
+
+    if (_selectedCategory != 'All') {
+      if (_selectedCategory == 'Free Items') {
+        result = result.where((l) => l.listingType == 'free');
+      } else {
+        result = result.where((l) => l.category == _selectedCategory);
+      }
     }
-    return _listings.where((l) => l.category == _selectedCategory).toList();
+
+    if (_listingTypeFilter != 'all') {
+      result = result.where((l) => l.listingType == _listingTypeFilter);
+    }
+
+    if (_listingTypeFilter == 'sell') {
+      if (_minPrice != null) {
+        result = result.where((l) => l.price >= _minPrice!);
+      }
+      if (_maxPrice != null) {
+        result = result.where((l) => l.price <= _maxPrice!);
+      }
+    }
+
+    if (_searchQuery.isNotEmpty) {
+      final String q = _searchQuery.toLowerCase();
+      result = result.where((l) =>
+          l.title.toLowerCase().contains(q) ||
+          l.description.toLowerCase().contains(q));
+    }
+
+    final List<ListingModel> sorted = result.toList();
+    switch (_sortBy) {
+      case 'lowest':
+        sorted.sort((a, b) => a.price.compareTo(b.price));
+        break;
+      case 'highest':
+        sorted.sort((a, b) => b.price.compareTo(a.price));
+        break;
+      case 'newest':
+      default:
+        sorted.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    }
+
+    return sorted;
   }
 
   void _onCategoryTap(String category) {
     setState(() => _selectedCategory = category);
   }
 
+  void _applyFilters(String type, String sort) {
+    setState(() {
+      _listingTypeFilter = type;
+      _sortBy = sort;
+      _minPrice = double.tryParse(_minPriceController.text.trim());
+      _maxPrice = double.tryParse(_maxPriceController.text.trim());
+    });
+  }
+
+  void _openFilterSheet() {
+    String type = _listingTypeFilter;
+    String sort = _sortBy;
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _white,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(ctx).viewInsets.bottom,
+          ),
+          child: StatefulBuilder(
+            builder: (ctx, setSheet) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          margin: const EdgeInsets.only(bottom: 14),
+                          decoration: BoxDecoration(
+                            color: _lightGray,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      const Text(
+                        'Filter Listings',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: _darkGreen,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      const Text(
+                        'Listing Type',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: _darkText,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final entry in const <Map<String, String>>[
+                            {'v': 'all', 'l': 'All'},
+                            {'v': 'sell', 'l': 'Sell'},
+                            {'v': 'swap', 'l': 'Swap'},
+                            {'v': 'free', 'l': 'Free'},
+                          ])
+                            _CategoryChip(
+                              label: entry['l']!,
+                              active: type == entry['v'],
+                              onTap: () =>
+                                  setSheet(() => type = entry['v']!),
+                            ),
+                        ],
+                      ),
+                      if (type == 'sell') ...[
+                        const SizedBox(height: 18),
+                        const Text(
+                          'Price Range',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: _darkText,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _minPriceController,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                decoration: _filterFieldDecoration('Min Price'),
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  color: _darkText,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextField(
+                                controller: _maxPriceController,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                decoration: _filterFieldDecoration('Max Price'),
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  color: _darkText,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 18),
+                      const Text(
+                        'Sort By',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: _darkText,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final entry in const <Map<String, String>>[
+                            {'v': 'newest', 'l': 'Newest First'},
+                            {'v': 'lowest', 'l': 'Lowest Price'},
+                            {'v': 'highest', 'l': 'Highest Price'},
+                          ])
+                            _CategoryChip(
+                              label: entry['l']!,
+                              active: sort == entry['v'],
+                              onTap: () =>
+                                  setSheet(() => sort = entry['v']!),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+                      SizedBox(
+                        height: 50,
+                        child: ElevatedButton(
+                          onPressed: () {
+                            _applyFilters(type, sort);
+                            Navigator.pop(ctx);
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _darkGreen,
+                            foregroundColor: _white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          child: const Text(
+                            'Apply Filters',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        height: 48,
+                        child: OutlinedButton(
+                          onPressed: () {
+                            setSheet(() {
+                              type = 'all';
+                              sort = 'newest';
+                              _minPriceController.clear();
+                              _maxPriceController.clear();
+                            });
+                          },
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: _darkGreen,
+                            side: const BorderSide(
+                              color: _darkGreen,
+                              width: 1.5,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          child: const Text(
+                            'Reset',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  InputDecoration _filterFieldDecoration(String label) {
+    return InputDecoration(
+      labelText: label,
+      labelStyle: const TextStyle(color: _gray, fontSize: 13),
+      prefixText: '\$ ',
+      isDense: true,
+      contentPadding:
+          const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
+      ),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: _darkGreen, width: 1.5),
+      ),
+    );
+  }
+
   void _onListingTap(ListingModel listing) {
-    debugPrint('Opening listing: ${listing.title}');
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ProductDetailScreen(listing: listing),
+      ),
+    );
   }
 
   Future<void> _logout() async {
@@ -212,10 +520,16 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 12),
             Expanded(
               child: _filteredListings.isEmpty
-                  ? const Center(
-                      child: Text(
-                        'No listings in this category yet.',
-                        style: TextStyle(color: _gray, fontSize: 13),
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Text(
+                          _searchQuery.isNotEmpty
+                              ? "No results found for '$_searchQuery'"
+                              : 'No listings match your filters.',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: _gray, fontSize: 13),
+                        ),
                       ),
                     )
                   : GridView.builder(
@@ -257,21 +571,36 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           const Icon(Icons.search, color: _gray, size: 20),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: TextField(
-              decoration: InputDecoration(
+              controller: _searchController,
+              onChanged: (value) =>
+                  setState(() => _searchQuery = value.trim()),
+              decoration: const InputDecoration(
                 isDense: true,
                 border: InputBorder.none,
                 hintText: 'Search for vintage, tech, furniture...',
                 hintStyle: TextStyle(color: _gray, fontSize: 13),
               ),
-              style: TextStyle(fontSize: 13, color: _darkText),
+              style: const TextStyle(fontSize: 13, color: _darkText),
             ),
           ),
+          if (_searchQuery.isNotEmpty)
+            GestureDetector(
+              onTap: () {
+                _searchController.clear();
+                setState(() => _searchQuery = '');
+              },
+              behavior: HitTestBehavior.opaque,
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 6),
+                child: Icon(Icons.close, color: _gray, size: 18),
+              ),
+            ),
           GestureDetector(
-            onTap: () => debugPrint('Filter tapped'),
+            onTap: _openFilterSheet,
             behavior: HitTestBehavior.opaque,
-            child: const Icon(Icons.tune, color: _gray, size: 20),
+            child: const Icon(Icons.tune, color: _darkGreen, size: 20),
           ),
         ],
       ),
