@@ -1,8 +1,13 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/listing_model.dart';
+import '../../services/chat_service.dart';
+import '../../services/favorites_service.dart';
+import '../home/home_screen.dart';
+import '../messages/chat_screen.dart';
 import '../profile/profile_screen.dart';
 import '../profile/seller_profile_screen.dart';
 import 'edit_listing_screen.dart';
@@ -31,10 +36,34 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
 
   static const int _descriptionCollapsedLength = 140;
 
-  bool _saved = false;
   bool _descriptionExpanded = false;
+  bool _isDeleting = false;
+  Map<String, dynamic>? _sellerData;
 
   ListingModel get _listing => widget.listing;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSellerData();
+  }
+
+  Future<void> _loadSellerData() async {
+    try {
+      final DocumentSnapshot<Map<String, dynamic>> doc =
+          await FirebaseFirestore.instance
+              .collection('users')
+              .doc(_listing.sellerId)
+              .get();
+
+      if (!mounted) return;
+      setState(() {
+        _sellerData = doc.data();
+      });
+    } catch (e) {
+      debugPrint('Error loading seller: $e');
+    }
+  }
 
   bool get _isOwner {
     final String? uid = FirebaseAuth.instance.currentUser?.uid;
@@ -83,12 +112,38 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     return '\$${_listing.price.toStringAsFixed(0)}';
   }
 
-  void _toggleSaved() {
-    setState(() => _saved = !_saved);
-  }
+  Future<void> _contactSeller() async {
+    try {
+      final String conversationId =
+          await ChatService().getOrCreateConversation(
+        sellerId: _listing.sellerId,
+        listingId: _listing.id,
+        listingTitle: _listing.title,
+        listingPrice: _listing.price,
+        listingType: _listing.listingType,
+      );
 
-  void _contactSeller() {
-    debugPrint('Contacting seller...');
+      if (!mounted) return;
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ChatScreen(
+            conversationId: conversationId,
+            otherUserId: _listing.sellerId,
+            listingTitle: _listing.title,
+            listingId: _listing.id,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error: ${e.toString()}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   void _onViewProfile() {
@@ -117,26 +172,29 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   }
 
   Future<void> _onDeleteListing() async {
-    final bool? confirm = await showDialog<bool>(
+    showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         title: const Text(
-          'Delete listing?',
+          'Delete Listing',
           style: TextStyle(fontWeight: FontWeight.w800, color: _darkText),
         ),
-        content: Text(
-          '"${_listing.title}" will be permanently removed.',
-          style: const TextStyle(color: _darkText),
+        content: const Text(
+          'Are you sure? This will permanently delete this listing.',
+          style: TextStyle(color: _darkText),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx),
             style: TextButton.styleFrom(foregroundColor: _gray),
             child: const Text('Cancel'),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: () {
+              Navigator.pop(ctx);
+              _deleteListing();
+            },
             style: TextButton.styleFrom(foregroundColor: _red),
             child: const Text(
               'Delete',
@@ -146,10 +204,39 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         ],
       ),
     );
-    if (confirm == true) {
-      debugPrint('Delete confirmed: ${_listing.title}');
+  }
+
+  Future<void> _deleteListing() async {
+    try {
+      setState(() => _isDeleting = true);
+
+      await FirebaseFirestore.instance
+          .collection('listings')
+          .doc(_listing.id)
+          .delete();
+
       if (!mounted) return;
-      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Listing deleted successfully!'),
+          backgroundColor: _darkGreen,
+        ),
+      );
+
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const HomeScreen()),
+        (route) => false,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isDeleting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error deleting: ${e.toString()}'),
+          backgroundColor: Colors.red,
+        ),
+      );
     }
   }
 
@@ -176,13 +263,20 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
           ),
         ),
         actions: [
-          IconButton(
-            tooltip: _saved ? 'Saved' : 'Save',
-            onPressed: _toggleSaved,
-            icon: Icon(
-              _saved ? Icons.favorite : Icons.favorite_border,
-              color: _darkGreen,
-            ),
+          StreamBuilder<bool>(
+            stream: FavoritesService().isFavorite(_listing.id),
+            builder: (context, snapshot) {
+              final bool isSaved = snapshot.data ?? false;
+              return IconButton(
+                tooltip: isSaved ? 'Saved' : 'Save',
+                onPressed: () =>
+                    FavoritesService().toggleFavorite(_listing.id),
+                icon: Icon(
+                  isSaved ? Icons.favorite : Icons.favorite_border,
+                  color: _darkGreen,
+                ),
+              );
+            },
           ),
           const SizedBox(width: 4),
         ],
@@ -400,18 +494,15 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
 
   Widget _buildSellerCard() {
     final bool owner = _isOwner;
-    final User? user = FirebaseAuth.instance.currentUser;
 
-    final String name = owner
-        ? (user?.displayName?.trim().isNotEmpty == true
-            ? user!.displayName!
-            : 'You')
-        : 'Seller';
-    final int? memberYear =
-        owner ? user?.metadata.creationTime?.year : null;
-    final String memberSince =
-        'Member since ${memberYear ?? 2024}';
-    final String? photoUrl = owner ? user?.photoURL : null;
+    final String? photoUrl = _sellerData?['profileImage'] as String?;
+    final String name = (_sellerData?['fullName'] as String?) ??
+        (_sellerData?['username'] as String?) ??
+        'Seller';
+    final dynamic createdRaw = _sellerData?['createdAt'];
+    final String memberSince = createdRaw is Timestamp
+        ? 'Member since ${createdRaw.toDate().year}'
+        : 'Member since 2024';
 
     return _card(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
@@ -540,7 +631,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
           child: SizedBox(
             height: 52,
             child: ElevatedButton(
-              onPressed: _onEditListing,
+              onPressed: _isDeleting ? null : _onEditListing,
               style: ElevatedButton.styleFrom(
                 backgroundColor: _darkGreen,
                 foregroundColor: _white,
@@ -564,7 +655,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
           child: SizedBox(
             height: 52,
             child: OutlinedButton(
-              onPressed: _onDeleteListing,
+              onPressed: _isDeleting ? null : _onDeleteListing,
               style: OutlinedButton.styleFrom(
                 foregroundColor: _red,
                 side: const BorderSide(color: _red, width: 1.5),
@@ -572,12 +663,21 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                   borderRadius: BorderRadius.circular(12),
                 ),
               ),
-              child: const Text(
-                'Delete',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
+              child: _isDeleting
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.2,
+                        valueColor: AlwaysStoppedAnimation<Color>(_red),
+                      ),
+                    )
+                  : const Text(
+                      'Delete',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
               ),
             ),
           ),

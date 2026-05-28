@@ -1,7 +1,9 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/listing_model.dart';
+import '../../services/favorites_service.dart';
 import '../listings/product_detail_screen.dart';
 
 class SellerProfileScreen extends StatefulWidget {
@@ -23,78 +25,106 @@ class _SellerProfileScreenState extends State<SellerProfileScreen> {
   static const Color _divider = Color(0xFFEFEFEF);
   static const Color _avatarFill = Color(0xFFEFEFEF);
 
-  static const String _sellerName = 'Marcus Thorne';
-  static const String _sellerBio =
-      'Selling vintage and retro items in Phnom Penh 📷';
-  static const String _sellerLocation = 'Toul Kork, Phnom Penh';
-  static const String _memberSince = 'Member since 2023';
-  static const int _listingCount = 8;
+  Map<String, dynamic>? _sellerData;
+  List<ListingModel> _sellerListings = <ListingModel>[];
+  bool _isLoading = true;
 
-  late final List<_MockListing> _listings = const <_MockListing>[
-    _MockListing(
-      id: 's1',
-      title: 'Retro Headphones',
-      price: 65,
-      locationTag: 'Toul Kork, 1.4mi',
-      imageUrl: 'https://picsum.photos/seed/headphones/400/400',
-      listingType: 'sell',
-      description: 'Over-ear retro headphones in great working condition.',
-      category: 'Electronics',
-    ),
-    _MockListing(
-      id: 's2',
-      title: 'Polaroid Camera',
-      price: 90,
-      locationTag: 'Toul Kork, 1.4mi',
-      imageUrl: 'https://picsum.photos/seed/polaroid/400/400',
-      listingType: 'sell',
-      description: 'Instant camera, comes with one film pack.',
-      category: 'Electronics',
-    ),
-    _MockListing(
-      id: 's3',
-      title: 'Wooden Crate',
-      price: 0,
-      locationTag: 'Toul Kork, 1.4mi',
-      imageUrl: 'https://picsum.photos/seed/crate/400/400',
-      listingType: 'swap',
-      description: 'Sturdy wooden crate, open to trades.',
-      category: 'Furniture',
-    ),
-    _MockListing(
-      id: 's4',
-      title: 'Vintage Posters',
-      price: 0,
-      locationTag: 'Toul Kork, 1.4mi',
-      imageUrl: 'https://picsum.photos/seed/posters/400/400',
-      listingType: 'free',
-      description: 'Free vintage posters, pickup only.',
-      category: 'Books',
-    ),
-  ];
+  String get _sellerName =>
+      (_sellerData?['fullName'] as String?) ??
+      (_sellerData?['username'] as String?) ??
+      'Seller';
+
+  String get _bio => (_sellerData?['bio'] as String?) ?? 'No bio yet';
+
+  String get _location =>
+      (_sellerData?['location'] as String?) ?? 'Location not set';
+
+  String? get _photoUrl =>
+      (_sellerData?['profileImage'] as String?) ??
+      (_sellerData?['photoUrl'] as String?);
+
+  String get _memberSince {
+    final dynamic raw = _sellerData?['createdAt'];
+    if (raw is Timestamp) {
+      return 'Member since ${raw.toDate().year}';
+    }
+    return 'Member since 2024';
+  }
+
+  String _initialsFrom(String name) {
+    final List<String> parts = name.trim().split(RegExp(r'\s+'));
+    final String a = parts.isNotEmpty && parts[0].isNotEmpty ? parts[0][0] : '';
+    final String b = parts.length > 1 && parts[1].isNotEmpty ? parts[1][0] : '';
+    final String result = (a + b).toUpperCase();
+    return result.isEmpty ? 'S' : result;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSellerData();
+    _loadSellerListings();
+  }
+
+  Future<void> _loadSellerData() async {
+    try {
+      final DocumentSnapshot<Map<String, dynamic>> doc =
+          await FirebaseFirestore.instance
+              .collection('users')
+              .doc(widget.sellerId)
+              .get();
+      if (!mounted) return;
+      setState(() {
+        _sellerData = doc.data();
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _loadSellerListings() async {
+    try {
+      final QuerySnapshot<Map<String, dynamic>> snap =
+          await FirebaseFirestore.instance
+              .collection('listings')
+              .where('sellerId', isEqualTo: widget.sellerId)
+              .where('isActive', isEqualTo: true)
+              .orderBy('createdAt', descending: true)
+              .get();
+      final List<ListingModel> listings = snap.docs.map((doc) {
+        final Map<String, dynamic> data = doc.data();
+        return ListingModel(
+          id: doc.id,
+          title: (data['title'] as String?) ?? '',
+          description: (data['description'] as String?) ?? '',
+          price: (data['price'] ?? 0).toDouble(),
+          category: (data['category'] as String?) ?? '',
+          listingType: (data['listingType'] as String?) ?? 'sell',
+          locationTag: (data['locationTag'] as String?) ?? '',
+          imageUrl: (data['imageUrl'] as String?) ?? '',
+          sellerId: (data['sellerId'] as String?) ?? '',
+          createdAt:
+              (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+        );
+      }).toList();
+      if (!mounted) return;
+      setState(() => _sellerListings = listings);
+    } catch (e) {
+      debugPrint('Error loading seller listings: $e');
+    }
+  }
 
   void _onMessageSeller() {
     debugPrint('Messaging: $_sellerName');
   }
 
-  void _onListingTap(_MockListing listing) {
+  void _onListingTap(ListingModel listing) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => ProductDetailScreen(
-          listing: ListingModel(
-            id: listing.id,
-            title: listing.title,
-            description: listing.description,
-            price: listing.price,
-            category: listing.category,
-            listingType: listing.listingType,
-            locationTag: listing.locationTag,
-            imageUrl: listing.imageUrl,
-            sellerId: widget.sellerId,
-            createdAt: DateTime.now(),
-          ),
-        ),
+        builder: (context) => ProductDetailScreen(listing: listing),
       ),
     );
   }
@@ -113,31 +143,35 @@ class _SellerProfileScreenState extends State<SellerProfileScreen> {
           icon: const Icon(Icons.arrow_back, color: _darkGreen),
           onPressed: () => Navigator.maybePop(context),
         ),
-        title: const Text(
-          _sellerName,
-          style: TextStyle(
+        title: Text(
+          _isLoading ? 'Seller Profile' : _sellerName,
+          style: const TextStyle(
             color: _darkGreen,
             fontWeight: FontWeight.w700,
             fontSize: 18,
           ),
         ),
       ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildHeaderCard(),
-              const SizedBox(height: 16),
-              _buildSectionHeader(),
-              const SizedBox(height: 12),
-              _buildListingsGrid(),
-              const SizedBox(height: 8),
-            ],
-          ),
-        ),
-      ),
+      body: _isLoading
+          ? const Center(
+              child: CircularProgressIndicator(color: _darkGreen),
+            )
+          : SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildHeaderCard(),
+                    const SizedBox(height: 16),
+                    _buildSectionHeader(),
+                    const SizedBox(height: 12),
+                    _buildListingsGrid(),
+                    const SizedBox(height: 8),
+                  ],
+                ),
+              ),
+            ),
     );
   }
 
@@ -149,20 +183,20 @@ class _SellerProfileScreenState extends State<SellerProfileScreen> {
         children: [
           Center(child: _buildAvatar()),
           const SizedBox(height: 14),
-          const Text(
+          Text(
             _sellerName,
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.w800,
               color: _darkText,
             ),
           ),
           const SizedBox(height: 6),
-          const Text(
-            _sellerBio,
+          Text(
+            _bio,
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               fontSize: 14,
               color: _gray,
               height: 1.35,
@@ -171,15 +205,15 @@ class _SellerProfileScreenState extends State<SellerProfileScreen> {
           const SizedBox(height: 10),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
-            children: const [
-              Icon(Icons.location_on, color: _darkGreen, size: 16),
-              SizedBox(width: 4),
+            children: [
+              const Icon(Icons.location_on, color: _darkGreen, size: 16),
+              const SizedBox(width: 4),
               Flexible(
                 child: Text(
-                  _sellerLocation,
+                  _location,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13, color: _gray),
+                  style: const TextStyle(fontSize: 13, color: _gray),
                 ),
               ),
             ],
@@ -189,7 +223,9 @@ class _SellerProfileScreenState extends State<SellerProfileScreen> {
           const SizedBox(height: 14),
           Row(
             children: [
-              Expanded(child: _statChip('$_listingCount Listings')),
+              Expanded(
+                child: _statChip('${_sellerListings.length} Listings'),
+              ),
               const SizedBox(width: 10),
               Expanded(child: _statChip(_memberSince)),
             ],
@@ -222,6 +258,7 @@ class _SellerProfileScreenState extends State<SellerProfileScreen> {
   }
 
   Widget _buildAvatar() {
+    final String? url = _photoUrl;
     return Container(
       width: 108,
       height: 108,
@@ -230,19 +267,29 @@ class _SellerProfileScreenState extends State<SellerProfileScreen> {
         shape: BoxShape.circle,
         border: Border.all(color: _darkGreen, width: 3),
       ),
-      child: Container(
-        decoration: const BoxDecoration(
-          shape: BoxShape.circle,
-          color: _avatarFill,
-        ),
-        alignment: Alignment.center,
-        child: const Text(
-          'MT',
-          style: TextStyle(
-            fontSize: 28,
-            fontWeight: FontWeight.w800,
-            color: _darkText,
-          ),
+      child: ClipOval(
+        child: url != null && url.isNotEmpty
+            ? CachedNetworkImage(
+                imageUrl: url,
+                fit: BoxFit.cover,
+                placeholder: (_, _) => _avatarFallback(),
+                errorWidget: (_, _, _) => _avatarFallback(),
+              )
+            : _avatarFallback(),
+      ),
+    );
+  }
+
+  Widget _avatarFallback() {
+    return Container(
+      color: _avatarFill,
+      alignment: Alignment.center,
+      child: Text(
+        _initialsFrom(_sellerName),
+        style: const TextStyle(
+          fontSize: 28,
+          fontWeight: FontWeight.w800,
+          color: _darkText,
         ),
       ),
     );
@@ -287,7 +334,7 @@ class _SellerProfileScreenState extends State<SellerProfileScreen> {
             ),
           ),
           Text(
-            '$_listingCount items',
+            '${_sellerListings.length} items',
             style: const TextStyle(fontSize: 12, color: _gray),
           ),
         ],
@@ -296,6 +343,26 @@ class _SellerProfileScreenState extends State<SellerProfileScreen> {
   }
 
   Widget _buildListingsGrid() {
+    if (_sellerListings.isEmpty) {
+      return _card(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Icon(Icons.store_outlined, size: 48, color: _gray),
+            SizedBox(height: 10),
+            Text(
+              'No listings yet',
+              style: TextStyle(
+                fontSize: 14,
+                color: _gray,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -305,9 +372,9 @@ class _SellerProfileScreenState extends State<SellerProfileScreen> {
         mainAxisSpacing: 12,
         childAspectRatio: 0.6,
       ),
-      itemCount: _listings.length,
+      itemCount: _sellerListings.length,
       itemBuilder: (context, index) {
-        final _MockListing listing = _listings[index];
+        final ListingModel listing = _sellerListings[index];
         return _SellerListingCard(
           listing: listing,
           onTap: () => _onListingTap(listing),
@@ -335,32 +402,10 @@ class _SellerProfileScreenState extends State<SellerProfileScreen> {
   }
 }
 
-class _MockListing {
-  const _MockListing({
-    required this.id,
-    required this.title,
-    required this.price,
-    required this.locationTag,
-    required this.imageUrl,
-    required this.listingType,
-    required this.description,
-    required this.category,
-  });
-
-  final String id;
-  final String title;
-  final double price;
-  final String locationTag;
-  final String imageUrl;
-  final String listingType;
-  final String description;
-  final String category;
-}
-
 class _SellerListingCard extends StatelessWidget {
   const _SellerListingCard({required this.listing, required this.onTap});
 
-  final _MockListing listing;
+  final ListingModel listing;
   final VoidCallback onTap;
 
   static const Color _darkGreen = Color(0xFF1A5C2A);
@@ -471,24 +516,32 @@ class _SellerListingCard extends StatelessWidget {
                     Positioned(
                       right: 8,
                       top: 8,
-                      child: GestureDetector(
-                        onTap: () =>
-                            debugPrint('Save tapped: ${listing.title}'),
-                        behavior: HitTestBehavior.opaque,
-                        child: Container(
-                          width: 30,
-                          height: 30,
-                          decoration: const BoxDecoration(
-                            color: _white,
-                            shape: BoxShape.circle,
-                          ),
-                          alignment: Alignment.center,
-                          child: const Icon(
-                            Icons.favorite_border,
-                            size: 16,
-                            color: _darkText,
-                          ),
-                        ),
+                      child: StreamBuilder<bool>(
+                        stream: FavoritesService().isFavorite(listing.id),
+                        builder: (context, snapshot) {
+                          final bool isSaved = snapshot.data ?? false;
+                          return GestureDetector(
+                            onTap: () =>
+                                FavoritesService().toggleFavorite(listing.id),
+                            behavior: HitTestBehavior.opaque,
+                            child: Container(
+                              width: 30,
+                              height: 30,
+                              decoration: const BoxDecoration(
+                                color: _white,
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: Icon(
+                                isSaved
+                                    ? Icons.favorite
+                                    : Icons.favorite_border,
+                                size: 16,
+                                color: isSaved ? _darkGreen : _darkText,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ],

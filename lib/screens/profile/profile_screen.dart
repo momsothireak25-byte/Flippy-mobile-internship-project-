@@ -9,11 +9,12 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../models/listing_model.dart';
 import '../../services/auth_service.dart';
+import '../../services/favorites_service.dart';
 import '../../widgets/flippy_bottom_nav.dart';
 import '../auth/login_screen.dart';
-import '../listings/my_listings_screen.dart';
 import '../listings/product_detail_screen.dart';
 import 'edit_profile_screen.dart';
+import 'settings_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -22,7 +23,8 @@ class ProfileScreen extends StatefulWidget {
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> {
+class _ProfileScreenState extends State<ProfileScreen>
+    with SingleTickerProviderStateMixin {
   static const Color _darkGreen = Color(0xFF1A5C2A);
   static const Color _white = Color(0xFFFFFFFF);
   static const Color _gray = Color(0xFF8A8A8A);
@@ -35,101 +37,138 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   final ImagePicker _imagePicker = ImagePicker();
 
-  bool _loading = true;
+  bool _isLoading = true;
   bool _uploadingAvatar = false;
-  String _fullName = '';
-  String _email = '';
-  String _bio = '';
-  String _location = '';
-  String? _photoUrl;
-  int? _memberSinceYear;
+  Map<String, dynamic>? _userData;
+  List<ListingModel> _myListings = <ListingModel>[];
+  List<ListingModel> _savedListings = <ListingModel>[];
+  late final TabController _tabController;
 
-  static final List<_MockListing> _mockListings = <_MockListing>[
-    _MockListing(
-      title: 'Vintage Film Camera',
-      price: 120,
-      locationTag: 'Downtown, 1.2mi',
-      imageUrl: 'https://picsum.photos/seed/camera/400/400',
-      listingType: 'sell',
-    ),
-    _MockListing(
-      title: 'Designer Lounge Chair',
-      price: 0,
-      locationTag: 'Westside, 3.4mi',
-      imageUrl: 'https://picsum.photos/seed/chair/400/400',
-      listingType: 'swap',
-    ),
-    _MockListing(
-      title: 'Minimalist Desk Lamp',
-      price: 45,
-      locationTag: 'North Hills, 5.0mi',
-      imageUrl: 'https://picsum.photos/seed/lamp/400/400',
-      listingType: 'sell',
-    ),
-    _MockListing(
-      title: 'Succulent Trio',
-      price: 0,
-      locationTag: 'East End, 0.8mi',
-      imageUrl: 'https://picsum.photos/seed/succulent/400/400',
-      listingType: 'free',
-    ),
-  ];
+  String get _fullName =>
+      (_userData?['fullName'] as String?) ??
+      FirebaseAuth.instance.currentUser?.displayName ??
+      'User';
+
+  String get _bio => (_userData?['bio'] as String?) ?? 'No bio yet';
+
+  String get _location =>
+      (_userData?['location'] as String?) ?? 'Location not set';
+
+  String get _email =>
+      (_userData?['email'] as String?) ??
+      FirebaseAuth.instance.currentUser?.email ??
+      '';
+
+  String? get _photoUrl =>
+      (_userData?['profileImage'] as String?) ??
+      (_userData?['photoUrl'] as String?) ??
+      FirebaseAuth.instance.currentUser?.photoURL;
+
+  int get _memberSinceYear =>
+      FirebaseAuth.instance.currentUser?.metadata.creationTime?.year ?? 2024;
 
   @override
   void initState() {
     super.initState();
-    _loadUser();
+    _tabController = TabController(length: 2, vsync: this);
+    _loadUserData();
+    _loadMyListings();
+    _loadSavedListings();
   }
 
-  Future<void> _loadUser() async {
-    final User? user = FirebaseAuth.instance.currentUser;
-    if (user == null) {
-      if (mounted) setState(() => _loading = false);
-      return;
-    }
-    try {
-      final DocumentSnapshot<Map<String, dynamic>> snap = await FirebaseFirestore
-          .instance
-          .collection('users')
-          .doc(user.uid)
-          .get();
-      final Map<String, dynamic> data = snap.data() ?? <String, dynamic>{};
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
 
-      DateTime? createdAt;
-      final dynamic raw = data['createdAt'];
-      if (raw is Timestamp) {
-        createdAt = raw.toDate();
+  Future<void> _loadSavedListings() async {
+    try {
+      final List<String> ids = await FavoritesService().getFavoriteIds();
+      if (ids.isEmpty) {
+        if (!mounted) return;
+        setState(() => _savedListings = <ListingModel>[]);
+        return;
       }
 
+      final QuerySnapshot<Map<String, dynamic>> snap =
+          await FirebaseFirestore.instance
+              .collection('listings')
+              .where(FieldPath.documentId, whereIn: ids)
+              .get();
+
+      final List<ListingModel> listings = snap.docs.map((doc) {
+        final Map<String, dynamic> data = doc.data();
+        return ListingModel(
+          id: doc.id,
+          title: (data['title'] as String?) ?? '',
+          description: (data['description'] as String?) ?? '',
+          price: (data['price'] ?? 0).toDouble(),
+          category: (data['category'] as String?) ?? '',
+          listingType: (data['listingType'] as String?) ?? 'sell',
+          locationTag: (data['locationTag'] as String?) ?? '',
+          imageUrl: (data['imageUrl'] as String?) ?? '',
+          sellerId: (data['sellerId'] as String?) ?? '',
+          createdAt:
+              (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+        );
+      }).toList();
+
+      if (!mounted) return;
+      setState(() => _savedListings = listings);
+    } catch (e) {
+      debugPrint('Error loading saved listings: $e');
+    }
+  }
+
+  Future<void> _loadUserData() async {
+    try {
+      final String uid = FirebaseAuth.instance.currentUser!.uid;
+      final DocumentSnapshot<Map<String, dynamic>> doc =
+          await FirebaseFirestore.instance
+              .collection('users')
+              .doc(uid)
+              .get();
       if (!mounted) return;
       setState(() {
-        _fullName = (data['fullName'] as String?)?.trim().isNotEmpty == true
-            ? data['fullName'] as String
-            : (user.displayName ?? 'Flippy User');
-        _email = (data['email'] as String?) ?? user.email ?? '';
-        _bio = (data['bio'] as String?)?.trim().isNotEmpty == true
-            ? data['bio'] as String
-            : 'Welcome to Flippy!';
-        _location = (data['location'] as String?)?.trim().isNotEmpty == true
-            ? data['location'] as String
-            : 'Add your location';
-        _photoUrl = (data['profileImage'] as String?) ??
-            (data['photoUrl'] as String?) ??
-            user.photoURL;
-        _memberSinceYear = createdAt?.year ?? user.metadata.creationTime?.year;
-        _loading = false;
+        _userData = doc.data();
+        _isLoading = false;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _fullName = user.displayName ?? 'Flippy User';
-        _email = user.email ?? '';
-        _bio = 'Welcome to Flippy!';
-        _location = 'Add your location';
-        _photoUrl = user.photoURL;
-        _memberSinceYear = user.metadata.creationTime?.year;
-        _loading = false;
-      });
+      setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _loadMyListings() async {
+    try {
+      final String uid = FirebaseAuth.instance.currentUser!.uid;
+      final QuerySnapshot<Map<String, dynamic>> snap =
+          await FirebaseFirestore.instance
+              .collection('listings')
+              .where('sellerId', isEqualTo: uid)
+              .orderBy('createdAt', descending: true)
+              .get();
+      final List<ListingModel> listings = snap.docs.map((doc) {
+        final Map<String, dynamic> data = doc.data();
+        return ListingModel(
+          id: doc.id,
+          title: (data['title'] as String?) ?? '',
+          description: (data['description'] as String?) ?? '',
+          price: (data['price'] ?? 0).toDouble(),
+          category: (data['category'] as String?) ?? '',
+          listingType: (data['listingType'] as String?) ?? 'sell',
+          locationTag: (data['locationTag'] as String?) ?? '',
+          imageUrl: (data['imageUrl'] as String?) ?? '',
+          sellerId: (data['sellerId'] as String?) ?? '',
+          createdAt:
+              (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+        );
+      }).toList();
+      if (!mounted) return;
+      setState(() => _myListings = listings);
+    } catch (e) {
+      debugPrint('Error loading listings: $e');
     }
   }
 
@@ -163,7 +202,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
       if (!mounted) return;
       setState(() {
-        _photoUrl = url;
+        _userData = <String, dynamic>{
+          ...?_userData,
+          'profileImage': url,
+          'photoUrl': url,
+        };
         _uploadingAvatar = false;
       });
     } catch (e) {
@@ -215,44 +258,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  void _onSeeAll() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const MyListingsScreen()),
-    );
-  }
-
   void _onEditProfile() {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const EditProfileScreen()),
     ).then((_) {
-      if (mounted) _loadUser();
+      if (!mounted) return;
+      _loadUserData();
+      _loadMyListings();
     });
   }
 
-  ListingModel _toListingModel(_MockListing l, int index) {
-    return ListingModel(
-      id: 'profile_$index',
-      title: l.title,
-      description: 'No description provided yet.',
-      price: l.price,
-      category: 'Item',
-      listingType: l.listingType,
-      locationTag: l.locationTag,
-      imageUrl: l.imageUrl,
-      sellerId: FirebaseAuth.instance.currentUser?.uid ?? '',
-      createdAt: DateTime.now(),
-    );
-  }
-
-  void _openListing(_MockListing listing, int index) {
+  void _openListing(ListingModel listing) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => ProductDetailScreen(
-          listing: _toListingModel(listing, index),
-        ),
+        builder: (context) => ProductDetailScreen(listing: listing),
       ),
     );
   }
@@ -283,12 +304,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.settings_outlined, color: _white),
-            onPressed: () => debugPrint('Settings tapped'),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const SettingsScreen()),
+              );
+            },
           ),
           const SizedBox(width: 4),
         ],
       ),
-      body: _loading
+      body: _isLoading
           ? const Center(
               child: CircularProgressIndicator(color: _darkGreen),
             )
@@ -300,9 +326,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   children: [
                     _buildHeaderCard(),
                     const SizedBox(height: 16),
-                    _buildSectionHeader(),
+                    _buildTabBar(),
                     const SizedBox(height: 12),
-                    _buildListingsGrid(),
+                    _buildTabBarView(context),
                     const SizedBox(height: 16),
                     _buildLogoutCard(),
                     const SizedBox(height: 8),
@@ -377,17 +403,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
           const SizedBox(height: 14),
           Row(
             children: [
-              Expanded(child: _statChip('12 Listings')),
+              Expanded(child: _statChip('${_myListings.length} Listings')),
               const SizedBox(width: 8),
-              Expanded(child: _statChip('5 Sold')),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _statChip(
-                  _memberSinceYear == null
-                      ? 'Member since 2024'
-                      : 'Member since $_memberSinceYear',
-                ),
-              ),
+              Expanded(child: _statChip('Member since $_memberSinceYear')),
             ],
           ),
           const SizedBox(height: 16),
@@ -536,50 +554,116 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildSectionHeader() {
+  Widget _buildTabBar() {
     return _card(
-      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
-      child: Row(
-        children: [
-          const Expanded(
-            child: Text(
-              'My Listings',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: _darkText,
-              ),
-            ),
-          ),
-          GestureDetector(
-            onTap: _onSeeAll,
-            behavior: HitTestBehavior.opaque,
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-              child: Row(
-                children: [
-                  Text(
-                    'See All',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: _darkGreen,
-                    ),
-                  ),
-                  SizedBox(width: 2),
-                  Icon(Icons.arrow_forward, size: 14, color: _darkGreen),
-                ],
-              ),
-            ),
-          ),
+      padding: EdgeInsets.zero,
+      child: TabBar(
+        controller: _tabController,
+        indicatorColor: _darkGreen,
+        indicatorWeight: 3,
+        labelColor: _darkGreen,
+        unselectedLabelColor: _gray,
+        labelStyle: const TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w800,
+        ),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+        ),
+        tabs: const [
+          Tab(text: 'My Listings'),
+          Tab(text: 'Saved'),
         ],
       ),
     );
   }
 
-  Widget _buildListingsGrid() {
+  Widget _buildTabBarView(BuildContext context) {
+    final double width = MediaQuery.of(context).size.width;
+    final double cardWidth = (width - 32 - 12) / 2;
+    final double cardHeight = cardWidth / 0.6;
+    final int myRows = (_myListings.length / 2).ceil();
+    final int savedRows = (_savedListings.length / 2).ceil();
+    final int maxRows = myRows > savedRows ? myRows : savedRows;
+    final double gridHeight = maxRows == 0
+        ? 0
+        : maxRows * cardHeight + (maxRows - 1) * 12;
+    final double tabHeight = gridHeight < 260 ? 260 : gridHeight;
+
+    return SizedBox(
+      height: tabHeight,
+      child: TabBarView(
+        controller: _tabController,
+        children: [
+          _myListingsTab(),
+          _savedListingsTab(),
+        ],
+      ),
+    );
+  }
+
+  Widget _myListingsTab() {
+    if (_myListings.isEmpty) {
+      return _card(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Icon(Icons.inventory_2_outlined, size: 48, color: _gray),
+            SizedBox(height: 10),
+            Text(
+              'No listings yet',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: _darkText,
+              ),
+            ),
+            SizedBox(height: 4),
+            Text(
+              'Tap + to post your first listing',
+              style: TextStyle(fontSize: 12, color: _gray),
+            ),
+          ],
+        ),
+      );
+    }
+    return _gridFor(_myListings);
+  }
+
+  Widget _savedListingsTab() {
+    if (_savedListings.isEmpty) {
+      return _card(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Icon(Icons.favorite_border, size: 48, color: _gray),
+            SizedBox(height: 12),
+            Text(
+              'No saved listings yet',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: _darkText,
+              ),
+            ),
+            SizedBox(height: 4),
+            Text(
+              'Tap the heart icon on any listing to save it',
+              style: TextStyle(fontSize: 12, color: _gray),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      );
+    }
+    return _gridFor(_savedListings);
+  }
+
+  Widget _gridFor(List<ListingModel> items) {
     return GridView.builder(
-      shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
@@ -587,12 +671,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
         mainAxisSpacing: 12,
         childAspectRatio: 0.6,
       ),
-      itemCount: _mockListings.length,
+      itemCount: items.length,
       itemBuilder: (context, index) {
-        final _MockListing listing = _mockListings[index];
+        final ListingModel listing = items[index];
         return _ProfileListingCard(
           listing: listing,
-          onTap: () => _openListing(listing, index),
+          onTap: () => _openListing(listing),
         );
       },
     );
@@ -650,29 +734,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 }
 
-class _MockListing {
-  const _MockListing({
-    required this.title,
-    required this.price,
-    required this.locationTag,
-    required this.imageUrl,
-    required this.listingType,
-  });
-
-  final String title;
-  final double price;
-  final String locationTag;
-  final String imageUrl;
-  final String listingType;
-}
-
 class _ProfileListingCard extends StatelessWidget {
   const _ProfileListingCard({
     required this.listing,
     required this.onTap,
   });
 
-  final _MockListing listing;
+  final ListingModel listing;
   final VoidCallback onTap;
 
   static const Color _darkGreen = Color(0xFF1A5C2A);

@@ -1,9 +1,11 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/listing_model.dart';
 import '../../widgets/flippy_bottom_nav.dart';
+import 'add_listing_screen.dart';
 import 'edit_listing_screen.dart';
 import 'product_detail_screen.dart';
 
@@ -25,94 +27,74 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
   static const List<String> _filters = <String>['All', 'Active', 'Sold', 'Free'];
 
   String _selectedFilter = 'All';
+  List<ListingModel> _myListings = <ListingModel>[];
+  bool _isLoading = true;
 
-  final List<_MyListing> _listings = <_MyListing>[
-    _MyListing(
-      id: 'm1',
-      title: 'Vintage Film Camera',
-      price: 120,
-      locationTag: 'Downtown, 1.2mi',
-      imageUrl: 'https://picsum.photos/seed/camera/200/200',
-      listingType: 'sell',
-      status: 'active',
-    ),
-    _MyListing(
-      id: 'm2',
-      title: 'Designer Lounge Chair',
-      price: 0,
-      locationTag: 'Westside, 3.4mi',
-      imageUrl: 'https://picsum.photos/seed/chair/200/200',
-      listingType: 'swap',
-      status: 'active',
-    ),
-    _MyListing(
-      id: 'm3',
-      title: 'Minimalist Desk Lamp',
-      price: 45,
-      locationTag: 'North Hills, 5.0mi',
-      imageUrl: 'https://picsum.photos/seed/lamp/200/200',
-      listingType: 'sell',
-      status: 'active',
-    ),
-    _MyListing(
-      id: 'm4',
-      title: 'Vintage Keyboard',
-      price: 85,
-      locationTag: 'Toul Kork, 2.1mi',
-      imageUrl: 'https://picsum.photos/seed/keyboard/200/200',
-      listingType: 'sell',
-      status: 'active',
-    ),
-    _MyListing(
-      id: 'm5',
-      title: 'Linen Sofa',
-      price: 220,
-      locationTag: 'BKK1, 1.5mi',
-      imageUrl: 'https://picsum.photos/seed/sofa/200/200',
-      listingType: 'sell',
-      status: 'sold',
-    ),
-    _MyListing(
-      id: 'm6',
-      title: 'Succulent Trio',
-      price: 0,
-      locationTag: 'East End, 0.8mi',
-      imageUrl: 'https://picsum.photos/seed/succulent/200/200',
-      listingType: 'free',
-      status: 'active',
-    ),
-    _MyListing(
-      id: 'm7',
-      title: 'Moving Boxes (x10)',
-      price: 0,
-      locationTag: 'Riverside, 2.7mi',
-      imageUrl: 'https://picsum.photos/seed/boxes/200/200',
-      listingType: 'free',
-      status: 'active',
-    ),
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _loadMyListings();
+  }
 
-  int get _activeCount => _listings
-      .where((l) => l.status == 'active' && l.listingType != 'free')
-      .length;
-  int get _soldCount =>
-      _listings.where((l) => l.status == 'sold').length;
+  Future<void> _loadMyListings() async {
+    try {
+      setState(() => _isLoading = true);
+      final String uid = FirebaseAuth.instance.currentUser!.uid;
+      final QuerySnapshot<Map<String, dynamic>> snap =
+          await FirebaseFirestore.instance
+              .collection('listings')
+              .where('sellerId', isEqualTo: uid)
+              .orderBy('createdAt', descending: true)
+              .get();
+
+      final List<ListingModel> listings = snap.docs.map((doc) {
+        final Map<String, dynamic> data = doc.data();
+        return ListingModel(
+          id: doc.id,
+          title: (data['title'] as String?) ?? '',
+          description: (data['description'] as String?) ?? '',
+          price: (data['price'] ?? 0).toDouble(),
+          category: (data['category'] as String?) ?? '',
+          listingType: (data['listingType'] as String?) ?? 'sell',
+          locationTag: (data['locationTag'] as String?) ?? '',
+          imageUrl: (data['imageUrl'] as String?) ?? '',
+          sellerId: (data['sellerId'] as String?) ?? '',
+          createdAt:
+              (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+        );
+      }).toList();
+
+      if (!mounted) return;
+      setState(() {
+        _myListings = listings;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error loading listings: $e')),
+      );
+    }
+  }
+
+  int get _activeCount =>
+      _myListings.where((l) => l.listingType != 'free').length;
+  int get _soldCount => 0;
   int get _freeCount =>
-      _listings.where((l) => l.listingType == 'free').length;
+      _myListings.where((l) => l.listingType == 'free').length;
 
-  List<_MyListing> get _filtered {
+  List<ListingModel> get _filtered {
     switch (_selectedFilter) {
       case 'Active':
-        return _listings
-            .where((l) => l.status == 'active' && l.listingType != 'free')
-            .toList();
+        return _myListings.where((l) => l.listingType != 'free').toList();
       case 'Sold':
-        return _listings.where((l) => l.status == 'sold').toList();
+        return const <ListingModel>[];
       case 'Free':
-        return _listings.where((l) => l.listingType == 'free').toList();
+        return _myListings.where((l) => l.listingType == 'free').toList();
       case 'All':
       default:
-        return _listings;
+        return _myListings;
     }
   }
 
@@ -120,75 +102,89 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
     setState(() => _selectedFilter = filter);
   }
 
-  void _onEdit(_MyListing listing) {
+  void _onEdit(ListingModel listing) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => EditListingScreen(
-          listing: _toListingModel(listing),
-        ),
+        builder: (context) => EditListingScreen(listing: listing),
+      ),
+    ).then((_) {
+      if (mounted) _loadMyListings();
+    });
+  }
+
+  void _openListing(ListingModel listing) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ProductDetailScreen(listing: listing),
       ),
     );
   }
 
-  ListingModel _toListingModel(_MyListing l) {
-    return ListingModel(
-      id: l.id,
-      title: l.title,
-      description: 'No description provided yet.',
-      price: l.price,
-      category: 'Item',
-      listingType: l.listingType,
-      locationTag: l.locationTag,
-      imageUrl: l.imageUrl,
-      sellerId: FirebaseAuth.instance.currentUser?.uid ?? '',
-      createdAt: DateTime.now(),
-    );
-  }
-
-  void _openListing(_MyListing listing) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => ProductDetailScreen(
-          listing: _toListingModel(listing),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _onDelete(_MyListing listing) async {
-    final bool? confirm = await showDialog<bool>(
+  Future<void> _onDelete(ListingModel listing) async {
+    showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete listing?'),
-        content: Text('"${listing.title}" will be permanently removed.'),
+        title: const Text('Delete Listing'),
+        content: const Text('Are you sure you want to delete this listing?'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancel'),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: () {
+              Navigator.pop(ctx);
+              _deleteListing(listing.id);
+            },
             style: TextButton.styleFrom(foregroundColor: Colors.red),
             child: const Text('Delete'),
           ),
         ],
       ),
     );
-    if (confirm == true) {
-      debugPrint('Delete: ${listing.title}');
-      setState(() => _listings.removeWhere((l) => l.id == listing.id));
+  }
+
+  Future<void> _deleteListing(String listingId) async {
+    try {
+      await FirebaseFirestore.instance
+          .collection('listings')
+          .doc(listingId)
+          .delete();
+      if (!mounted) return;
+      setState(() {
+        _myListings.removeWhere((l) => l.id == listingId);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Listing deleted!'),
+          backgroundColor: _darkGreen,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error: ${e.toString()}'),
+          backgroundColor: Colors.red,
+        ),
+      );
     }
   }
 
   void _onPostFirstListing() {
-    debugPrint('Post your first listing tapped');
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const AddListingScreen()),
+    ).then((_) {
+      if (mounted) _loadMyListings();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final List<_MyListing> filtered = _filtered;
+    final List<ListingModel> filtered = _filtered;
 
     return Scaffold(
       backgroundColor: _lightGray,
@@ -244,23 +240,43 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
             ),
             const SizedBox(height: 14),
             Expanded(
-              child: filtered.isEmpty
-                  ? _emptyState()
-                  : ListView.separated(
-                      padding:
-                          const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                      itemCount: filtered.length,
-                      separatorBuilder: (_, __) =>
-                          const SizedBox(height: 10),
-                      itemBuilder: (context, index) {
-                        final _MyListing listing = filtered[index];
-                        return _ListingRow(
-                          listing: listing,
-                          onTap: () => _openListing(listing),
-                          onEdit: () => _onEdit(listing),
-                          onDelete: () => _onDelete(listing),
-                        );
-                      },
+              child: _isLoading
+                  ? const Center(
+                      child: CircularProgressIndicator(color: _darkGreen),
+                    )
+                  : RefreshIndicator(
+                      color: _darkGreen,
+                      onRefresh: _loadMyListings,
+                      child: filtered.isEmpty
+                          ? ListView(
+                              physics:
+                                  const AlwaysScrollableScrollPhysics(),
+                              children: [
+                                SizedBox(
+                                  height:
+                                      MediaQuery.of(context).size.height * 0.55,
+                                  child: _emptyState(),
+                                ),
+                              ],
+                            )
+                          : ListView.separated(
+                              physics:
+                                  const AlwaysScrollableScrollPhysics(),
+                              padding:
+                                  const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                              itemCount: filtered.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(height: 10),
+                              itemBuilder: (context, index) {
+                                final ListingModel listing = filtered[index];
+                                return _ListingRow(
+                                  listing: listing,
+                                  onTap: () => _openListing(listing),
+                                  onEdit: () => _onEdit(listing),
+                                  onDelete: () => _onDelete(listing),
+                                );
+                              },
+                            ),
                     ),
             ),
           ],
@@ -347,26 +363,6 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
 
 }
 
-class _MyListing {
-  _MyListing({
-    required this.id,
-    required this.title,
-    required this.price,
-    required this.locationTag,
-    required this.imageUrl,
-    required this.listingType,
-    required this.status,
-  });
-
-  final String id;
-  final String title;
-  final double price;
-  final String locationTag;
-  final String imageUrl;
-  final String listingType;
-  final String status;
-}
-
 class _FilterPill extends StatelessWidget {
   const _FilterPill({
     required this.label,
@@ -417,7 +413,7 @@ class _ListingRow extends StatelessWidget {
     required this.onDelete,
   });
 
-  final _MyListing listing;
+  final ListingModel listing;
   final VoidCallback onTap;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -429,12 +425,8 @@ class _ListingRow extends StatelessWidget {
   static const Color _border = Color(0xFFEFEFEF);
   static const Color _swapOrange = Color(0xFFE07A1F);
   static const Color _freeBlue = Color(0xFF2563EB);
-  static const Color _soldGray = Color(0xFF8A8A8A);
 
   ({Color color, String text}) _badge() {
-    if (listing.status == 'sold') {
-      return (color: _soldGray, text: 'SOLD');
-    }
     switch (listing.listingType) {
       case 'swap':
         return (color: _swapOrange, text: 'SWAP');

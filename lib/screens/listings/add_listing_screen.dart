@@ -6,8 +6,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../services/cloudinary_service.dart';
 import '../../widgets/flippy_bottom_nav.dart';
-import '../home/home_screen.dart';
 
 class AddListingScreen extends StatefulWidget {
   const AddListingScreen({super.key});
@@ -43,19 +43,18 @@ class _AddListingScreenState extends State<AddListingScreen> {
     _ListingTypeOption(value: 'free', label: 'Free'),
   ];
 
-  static const int _maxImages = 5;
-
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _priceController = TextEditingController();
   final TextEditingController _locationController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
 
   final ImagePicker _imagePicker = ImagePicker();
-  final List<File> _images = <File>[];
+  File? _selectedImage;
 
   String _listingType = 'sell';
   String _category = 'Electronics';
   bool _isPosting = false;
+  bool _isUploadingImage = false;
 
   bool get _priceEnabled => _listingType == 'sell';
 
@@ -69,14 +68,14 @@ class _AddListingScreenState extends State<AddListingScreen> {
   }
 
   Future<void> _pickImage() async {
-    if (_images.length >= _maxImages) return;
     try {
       final XFile? picked = await _imagePicker.pickImage(
         source: ImageSource.gallery,
         imageQuality: 85,
+        maxWidth: 1024,
       );
       if (picked == null) return;
-      setState(() => _images.add(File(picked.path)));
+      setState(() => _selectedImage = File(picked.path));
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -85,8 +84,8 @@ class _AddListingScreenState extends State<AddListingScreen> {
     }
   }
 
-  void _removeImage(int index) {
-    setState(() => _images.removeAt(index));
+  void _clearImage() {
+    setState(() => _selectedImage = null);
   }
 
   void _onListingTypeChanged(String type) {
@@ -134,6 +133,15 @@ class _AddListingScreenState extends State<AddListingScreen> {
     setState(() => _isPosting = true);
     try {
       final String? sellerId = FirebaseAuth.instance.currentUser?.uid;
+
+      String imageUrl = '';
+      if (_selectedImage != null) {
+        setState(() => _isUploadingImage = true);
+        imageUrl =
+            await CloudinaryService.uploadImage(_selectedImage!) ?? '';
+        if (mounted) setState(() => _isUploadingImage = false);
+      }
+
       await FirebaseFirestore.instance.collection('listings').add({
         'title': title,
         'description': description,
@@ -141,8 +149,10 @@ class _AddListingScreenState extends State<AddListingScreen> {
         'category': _category,
         'listingType': _listingType,
         'locationTag': location,
+        'imageUrl': imageUrl,
         'sellerId': sellerId,
         'createdAt': FieldValue.serverTimestamp(),
+        'isActive': true,
       });
 
       if (!mounted) return;
@@ -152,15 +162,15 @@ class _AddListingScreenState extends State<AddListingScreen> {
           backgroundColor: _darkGreen,
         ),
       );
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(builder: (_) => const HomeScreen()),
-        (route) => false,
-      );
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (mounted) Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to post: $e')),
+        SnackBar(
+          content: Text('Error: ${e.toString()}'),
+          backgroundColor: Colors.red,
+        ),
       );
     } finally {
       if (mounted) setState(() => _isPosting = false);
@@ -349,7 +359,7 @@ class _AddListingScreenState extends State<AddListingScreen> {
               ),
             ),
           ),
-          if (_images.isEmpty)
+          if (_selectedImage == null)
             GestureDetector(
               onTap: _pickImage,
               behavior: HitTestBehavior.opaque,
@@ -368,16 +378,16 @@ class _AddListingScreenState extends State<AddListingScreen> {
                     borderRadius: BorderRadius.circular(14),
                   ),
                   alignment: Alignment.center,
-                  child: Column(
+                  child: const Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.camera_alt_outlined,
                         color: _darkGreen,
                         size: 34,
                       ),
-                      const SizedBox(height: 10),
-                      const Text(
+                      SizedBox(height: 10),
+                      Text(
                         'Tap to add photos',
                         style: TextStyle(
                           fontSize: 14,
@@ -385,10 +395,10 @@ class _AddListingScreenState extends State<AddListingScreen> {
                           color: _darkGreen,
                         ),
                       ),
-                      const SizedBox(height: 4),
+                      SizedBox(height: 4),
                       Text(
-                        'Add up to $_maxImages photos',
-                        style: const TextStyle(
+                        'Add a photo for your listing',
+                        style: TextStyle(
                           fontSize: 12,
                           color: _gray,
                         ),
@@ -399,44 +409,69 @@ class _AddListingScreenState extends State<AddListingScreen> {
               ),
             )
           else
-            Wrap(
-              spacing: 10,
-              runSpacing: 12,
-              children: [
-                for (int i = 0; i < _images.length; i++)
-                  _ImageThumb(
-                    file: _images[i],
-                    onRemove: () => _removeImage(i),
-                  ),
-                if (_images.length < _maxImages)
-                  GestureDetector(
-                    onTap: _pickImage,
-                    behavior: HitTestBehavior.opaque,
-                    child: CustomPaint(
-                      painter: const _DashedBorderPainter(
-                        color: _darkGreen,
-                        radius: 12,
-                        dashWidth: 5,
-                        dashSpace: 4,
-                        strokeWidth: 1.4,
-                      ),
-                      child: Container(
-                        width: 80,
-                        height: 80,
-                        decoration: BoxDecoration(
-                          color: _lightGreenFill,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: SizedBox(
+                height: 180,
+                width: double.infinity,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.file(_selectedImage!, fit: BoxFit.cover),
+                    if (_isUploadingImage)
+                      Container(
+                        color: const Color.fromRGBO(0, 0, 0, 0.45),
                         alignment: Alignment.center,
-                        child: const Icon(
-                          Icons.add_a_photo_outlined,
-                          color: _darkGreen,
-                          size: 24,
+                        child: const Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 28,
+                              height: 28,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.4,
+                                valueColor:
+                                    AlwaysStoppedAnimation<Color>(_white),
+                              ),
+                            ),
+                            SizedBox(height: 10),
+                            Text(
+                              'Uploading...',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: _white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    Positioned(
+                      right: 8,
+                      top: 8,
+                      child: GestureDetector(
+                        onTap: _isUploadingImage ? null : _clearImage,
+                        behavior: HitTestBehavior.opaque,
+                        child: Container(
+                          width: 26,
+                          height: 26,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD64545),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: _white, width: 1.5),
+                          ),
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            Icons.close,
+                            size: 14,
+                            color: _white,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
+                  ],
+                ),
+              ),
             ),
         ],
       ),
@@ -602,64 +637,6 @@ class _TypePill extends StatelessWidget {
             color: active ? _white : _darkText,
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _ImageThumb extends StatelessWidget {
-  const _ImageThumb({required this.file, required this.onRemove});
-
-  final File file;
-  final VoidCallback onRemove;
-
-  static const Color _red = Color(0xFFE53935);
-  static const Color _white = Color(0xFFFFFFFF);
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 86,
-      height: 86,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 4, right: 4),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Image.file(
-                file,
-                width: 80,
-                height: 80,
-                fit: BoxFit.cover,
-              ),
-            ),
-          ),
-          Positioned(
-            right: 0,
-            top: 0,
-            child: GestureDetector(
-              onTap: onRemove,
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                width: 22,
-                height: 22,
-                decoration: BoxDecoration(
-                  color: _red,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: _white, width: 1.5),
-                ),
-                alignment: Alignment.center,
-                child: const Icon(
-                  Icons.close,
-                  size: 12,
-                  color: _white,
-                ),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flippy/services/cloudinary_service.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 class EditProfileScreen extends StatefulWidget {
   const EditProfileScreen({super.key});
@@ -30,6 +34,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   bool _loading = true;
   bool _isSaving = false;
   String? _photoUrl;
+  File? _newPhotoFile;
+  bool _isUploadingPhoto = false;
 
   @override
   void initState() {
@@ -80,6 +86,67 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           user.photoURL;
       _loading = false;
     });
+  }
+
+  Future<void> _pickPhoto() async {
+    try {
+      final ImagePicker picker = ImagePicker();
+      final XFile? picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 85,
+        maxWidth: 800,
+      );
+      if (picked == null) return;
+      final File file = File(picked.path);
+      setState(() => _newPhotoFile = file);
+      await _uploadProfilePicture(file);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to pick photo: $e')),
+      );
+    }
+  }
+
+  Future<void> _uploadProfilePicture(File imageFile) async {
+    try {
+      setState(() => _isUploadingPhoto = true);
+
+      final String? downloadUrl =
+          await CloudinaryService.uploadImage(imageFile);
+
+      if (downloadUrl == null) {
+        throw Exception('Failed to upload image to Cloudinary');
+      }
+
+      final String uid = FirebaseAuth.instance.currentUser!.uid;
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .set({'profileImage': downloadUrl}, SetOptions(merge: true));
+
+      if (!mounted) return;
+      setState(() {
+        _photoUrl = downloadUrl;
+        _isUploadingPhoto = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Profile picture updated!'),
+          backgroundColor: Color(0xFF1A5C2A),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isUploadingPhoto = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error uploading photo: ${e.toString()}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   Future<void> _save() async {
@@ -306,22 +373,85 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   Widget _buildPhotoCard() {
     return _card(
-      child: Center(
-        child: Container(
-          width: 108,
-          height: 108,
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(color: _darkGreen, width: 3),
+      child: Column(
+        children: [
+          GestureDetector(
+            onTap: _isUploadingPhoto ? null : _pickPhoto,
+            behavior: HitTestBehavior.opaque,
+            child: SizedBox(
+              width: 108,
+              height: 108,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    width: 108,
+                    height: 108,
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: _darkGreen, width: 3),
+                    ),
+                    child: ClipOval(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          _avatarImage(),
+                          if (_isUploadingPhoto)
+                            Container(
+                              color: const Color.fromRGBO(0, 0, 0, 0.45),
+                              alignment: Alignment.center,
+                              child: const SizedBox(
+                                width: 24,
+                                height: 24,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.4,
+                                  valueColor:
+                                      AlwaysStoppedAnimation<Color>(_white),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    right: 2,
+                    bottom: 2,
+                    child: Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: _darkGreen,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: _white, width: 2),
+                      ),
+                      alignment: Alignment.center,
+                      child: const Icon(
+                        Icons.camera_alt,
+                        color: _white,
+                        size: 14,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-          child: ClipOval(child: _avatarImage()),
-        ),
+          const SizedBox(height: 10),
+          const Text(
+            'Tap to change photo',
+            style: TextStyle(fontSize: 12, color: _gray),
+          ),
+        ],
       ),
     );
   }
 
   Widget _avatarImage() {
+    if (_newPhotoFile != null) {
+      return Image.file(_newPhotoFile!, fit: BoxFit.cover);
+    }
     if (_photoUrl != null && _photoUrl!.isNotEmpty) {
       return CachedNetworkImage(
         imageUrl: _photoUrl!,

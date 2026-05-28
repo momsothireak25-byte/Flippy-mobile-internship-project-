@@ -5,6 +5,7 @@ import '../screens/listings/add_listing_screen.dart';
 import '../screens/listings/my_listings_screen.dart';
 import '../screens/messages/messages_screen.dart';
 import '../screens/profile/profile_screen.dart';
+import '../services/chat_service.dart';
 
 class FlippyBottomNav extends StatelessWidget {
   const FlippyBottomNav({super.key, required this.activeIndex});
@@ -73,13 +74,16 @@ class FlippyBottomNav extends StatelessWidget {
   Widget _item(BuildContext context, int index, IconData icon, String label) {
     final bool active = index == activeIndex;
     final Color color = active ? _darkGreen : _gray;
+    final Widget iconWidget = index == 3
+        ? _messagesIconWithBadge(icon, color)
+        : Icon(icon, color: color, size: 22);
     return Expanded(
       child: InkWell(
         onTap: () => _onTap(context, index),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: color, size: 22),
+            iconWidget,
             const SizedBox(height: 4),
             Text(
               label,
@@ -95,6 +99,50 @@ class FlippyBottomNav extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _messagesIconWithBadge(IconData icon, Color color) {
+    return StreamBuilder<int>(
+      stream: ChatService().getUnreadCount(),
+      builder: (context, snapshot) {
+        final int count = snapshot.data ?? 0;
+        return SizedBox(
+          width: 28,
+          height: 24,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Center(child: Icon(icon, color: color, size: 22)),
+              if (count > 0)
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  child: Container(
+                    padding: const EdgeInsets.all(3),
+                    constraints: const BoxConstraints(
+                      minWidth: 14,
+                      minHeight: 14,
+                    ),
+                    decoration: const BoxDecoration(
+                      color: Colors.red,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      count > 9 ? '9+' : '$count',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 8,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

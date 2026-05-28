@@ -1,11 +1,15 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/listing_model.dart';
 import '../../services/auth_service.dart';
+import '../../services/chat_service.dart';
+import '../../services/favorites_service.dart';
 import '../../widgets/flippy_bottom_nav.dart';
 import '../auth/login_screen.dart';
 import '../listings/product_detail_screen.dart';
+import '../messages/messages_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -32,80 +36,8 @@ class _HomeScreenState extends State<HomeScreen> {
     'Free Items',
   ];
 
-  static final List<ListingModel> _listings = <ListingModel>[
-    ListingModel(
-      id: '1',
-      title: 'Vintage Film Camera',
-      description: 'Working 35mm film camera, lightly used.',
-      price: 120,
-      category: 'Electronics',
-      listingType: 'sell',
-      locationTag: 'Downtown, 1.2mi',
-      imageUrl: 'https://picsum.photos/seed/camera/400/400',
-      sellerId: 'u1',
-      createdAt: DateTime(2024, 6, 1),
-    ),
-    ListingModel(
-      id: '2',
-      title: 'Designer Lounge Chair',
-      description: 'Mid-century lounge chair, great condition.',
-      price: 0,
-      category: 'Furniture',
-      listingType: 'swap',
-      locationTag: 'Westside, 3.4mi',
-      imageUrl: 'https://picsum.photos/seed/chair/400/400',
-      sellerId: 'u2',
-      createdAt: DateTime(2024, 6, 2),
-    ),
-    ListingModel(
-      id: '3',
-      title: 'Minimalist Desk Lamp',
-      description: 'Matte black adjustable desk lamp.',
-      price: 45,
-      category: 'Furniture',
-      listingType: 'sell',
-      locationTag: 'North Hills, 5.0mi',
-      imageUrl: 'https://picsum.photos/seed/lamp/400/400',
-      sellerId: 'u3',
-      createdAt: DateTime(2024, 6, 3),
-    ),
-    ListingModel(
-      id: '4',
-      title: 'Succulent Trio',
-      description: 'Three small succulents in ceramic pots.',
-      price: 0,
-      category: 'Plants',
-      listingType: 'free',
-      locationTag: 'East End, 0.8mi',
-      imageUrl: 'https://picsum.photos/seed/succulent/400/400',
-      sellerId: 'u4',
-      createdAt: DateTime(2024, 6, 4),
-    ),
-    ListingModel(
-      id: '5',
-      title: 'Vintage Keyboard',
-      description: 'Mechanical keyboard, retro keycaps.',
-      price: 85,
-      category: 'Electronics',
-      listingType: 'sell',
-      locationTag: 'Toul Kork, 2.1mi',
-      imageUrl: 'https://picsum.photos/seed/keyboard/400/400',
-      sellerId: 'u5',
-      createdAt: DateTime(2024, 6, 5),
-    ),
-    ListingModel(
-      id: '6',
-      title: 'Art Books Bundle',
-      description: 'Stack of contemporary art and design books.',
-      price: 0,
-      category: 'Books',
-      listingType: 'swap',
-      locationTag: 'BKK1, 1.5mi',
-      imageUrl: 'https://picsum.photos/seed/books/400/400',
-      sellerId: 'u6',
-      createdAt: DateTime(2024, 6, 6),
-    ),
-  ];
+  List<ListingModel> _listings = <ListingModel>[];
+  bool _isLoading = true;
 
   String _selectedCategory = 'All';
 
@@ -120,6 +52,12 @@ class _HomeScreenState extends State<HomeScreen> {
   String _sortBy = 'newest';
 
   @override
+  void initState() {
+    super.initState();
+    _loadListings();
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
     _minPriceController.dispose();
@@ -127,12 +65,54 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
+  Future<void> _loadListings() async {
+    try {
+      setState(() => _isLoading = true);
+      final QuerySnapshot<Map<String, dynamic>> snap =
+          await FirebaseFirestore.instance
+              .collection('listings')
+              .where('isActive', isEqualTo: true)
+              .orderBy('createdAt', descending: true)
+              .get();
+
+      final List<ListingModel> listings = snap.docs.map((doc) {
+        final Map<String, dynamic> data = doc.data();
+        return ListingModel(
+          id: doc.id,
+          title: (data['title'] as String?) ?? '',
+          description: (data['description'] as String?) ?? '',
+          price: (data['price'] ?? 0).toDouble(),
+          category: (data['category'] as String?) ?? '',
+          listingType: (data['listingType'] as String?) ?? 'sell',
+          locationTag: (data['locationTag'] as String?) ?? '',
+          imageUrl: (data['imageUrl'] as String?) ?? '',
+          sellerId: (data['sellerId'] as String?) ?? '',
+          createdAt:
+              (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+        );
+      }).toList();
+
+      if (!mounted) return;
+      setState(() {
+        _listings = listings;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error loading listings: $e')),
+      );
+    }
+  }
+
   List<ListingModel> get _filteredListings {
     Iterable<ListingModel> result = _listings;
 
     if (_selectedCategory != 'All') {
       if (_selectedCategory == 'Free Items') {
-        result = result.where((l) => l.listingType == 'free');
+        result =
+            result.where((l) => l.listingType.toLowerCase() == 'free');
       } else {
         result = result.where((l) => l.category == _selectedCategory);
       }
@@ -463,9 +443,53 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.notifications_none, color: _darkText),
-            onPressed: () => debugPrint('Notifications tapped'),
+          StreamBuilder<int>(
+            stream: ChatService().getUnreadCount(),
+            builder: (context, snapshot) {
+              final int unreadCount = snapshot.data ?? 0;
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.notifications_none,
+                        color: _darkText),
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const MessagesScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                  if (unreadCount > 0)
+                    Positioned(
+                      right: 6,
+                      top: 6,
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: const BoxDecoration(
+                          color: Colors.red,
+                          shape: BoxShape.circle,
+                        ),
+                        constraints: const BoxConstraints(
+                          minWidth: 16,
+                          minHeight: 16,
+                        ),
+                        child: Text(
+                          unreadCount > 9 ? '9+' : '$unreadCount',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
           IconButton(
             tooltip: 'Log out',
@@ -519,37 +543,77 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(height: 12),
             Expanded(
-              child: _filteredListings.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: Text(
-                          _searchQuery.isNotEmpty
-                              ? "No results found for '$_searchQuery'"
-                              : 'No listings match your filters.',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: _gray, fontSize: 13),
-                        ),
-                      ),
+              child: _isLoading
+                  ? const Center(
+                      child: CircularProgressIndicator(color: _darkGreen),
                     )
-                  : GridView.builder(
-                      padding:
-                          const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 2,
-                        crossAxisSpacing: 12,
-                        mainAxisSpacing: 12,
-                        childAspectRatio: 0.6,
-                      ),
-                      itemCount: _filteredListings.length,
-                      itemBuilder: (context, index) {
-                        final ListingModel listing = _filteredListings[index];
-                        return _ListingCard(
-                          listing: listing,
-                          onTap: () => _onListingTap(listing),
-                        );
-                      },
+                  : RefreshIndicator(
+                      color: _darkGreen,
+                      onRefresh: _loadListings,
+                      child: _filteredListings.isEmpty
+                          ? ListView(
+                              physics:
+                                  const AlwaysScrollableScrollPhysics(),
+                              children: [
+                                SizedBox(
+                                  height:
+                                      MediaQuery.of(context).size.height * 0.6,
+                                  child: Center(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.store_outlined,
+                                          size: 64,
+                                          color: _gray,
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          _searchQuery.isNotEmpty
+                                              ? "No results found for '$_searchQuery'"
+                                              : 'No listings yet',
+                                          style: const TextStyle(
+                                            color: _gray,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        const Text(
+                                          'Be the first to post!',
+                                          style: TextStyle(
+                                            color: _gray,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : GridView.builder(
+                              physics:
+                                  const AlwaysScrollableScrollPhysics(),
+                              padding:
+                                  const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                              gridDelegate:
+                                  const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 2,
+                                crossAxisSpacing: 12,
+                                mainAxisSpacing: 12,
+                                childAspectRatio: 0.6,
+                              ),
+                              itemCount: _filteredListings.length,
+                              itemBuilder: (context, index) {
+                                final ListingModel listing =
+                                    _filteredListings[index];
+                                return _ListingCard(
+                                  listing: listing,
+                                  onTap: () => _onListingTap(listing),
+                                );
+                              },
+                            ),
                     ),
             ),
           ],
@@ -770,24 +834,32 @@ class _ListingCard extends StatelessWidget {
                     Positioned(
                       right: 8,
                       top: 8,
-                      child: GestureDetector(
-                        onTap: () =>
-                            debugPrint('Save tapped: ${listing.title}'),
-                        behavior: HitTestBehavior.opaque,
-                        child: Container(
-                          width: 30,
-                          height: 30,
-                          decoration: const BoxDecoration(
-                            color: _white,
-                            shape: BoxShape.circle,
-                          ),
-                          alignment: Alignment.center,
-                          child: const Icon(
-                            Icons.favorite_border,
-                            size: 16,
-                            color: _darkText,
-                          ),
-                        ),
+                      child: StreamBuilder<bool>(
+                        stream: FavoritesService().isFavorite(listing.id),
+                        builder: (context, snapshot) {
+                          final bool isSaved = snapshot.data ?? false;
+                          return GestureDetector(
+                            onTap: () =>
+                                FavoritesService().toggleFavorite(listing.id),
+                            behavior: HitTestBehavior.opaque,
+                            child: Container(
+                              width: 30,
+                              height: 30,
+                              decoration: const BoxDecoration(
+                                color: _white,
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: Icon(
+                                isSaved
+                                    ? Icons.favorite
+                                    : Icons.favorite_border,
+                                size: 16,
+                                color: isSaved ? _darkGreen : _darkText,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ],

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../models/listing_model.dart';
+import '../../services/cloudinary_service.dart';
 import 'my_listings_screen.dart';
 
 class EditListingScreen extends StatefulWidget {
@@ -168,6 +169,21 @@ class _EditListingScreenState extends State<EditListingScreen> {
 
     setState(() => _isSaving = true);
     try {
+      String imageUrl = _imageUrl ?? '';
+      if (_newImageFile != null) {
+        final String? uploaded =
+            await CloudinaryService.uploadImage(_newImageFile!);
+        if (uploaded != null) {
+          imageUrl = uploaded;
+          if (mounted) {
+            setState(() {
+              _imageUrl = uploaded;
+              _newImageFile = null;
+            });
+          }
+        }
+      }
+
       await FirebaseFirestore.instance
           .collection('listings')
           .doc(widget.listing.id)
@@ -178,7 +194,8 @@ class _EditListingScreenState extends State<EditListingScreen> {
         'category': _category,
         'listingType': _listingType,
         'locationTag': location,
-        'imageUrl': _imageUrl ?? '',
+        'imageUrl': imageUrl,
+        'updatedAt': FieldValue.serverTimestamp(),
       });
 
       if (!mounted) return;
